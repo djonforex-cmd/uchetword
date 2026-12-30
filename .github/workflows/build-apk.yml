@@ -1,5 +1,4 @@
 name: Build APK
-
 on:
   push:
     branches: [main]
@@ -8,60 +7,143 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-
-      - name: Extract Android project
+      - name: Create Android WebView app
         run: |
-          unzip -o UchetRaboty_AndroidStudio-1.zip -d .
-
-      - name: Fix Java and Kotlin versions
-        run: |
-          python3 - <<'PY'
-          p = "uchet_android/app/build.gradle.kts"
-          s = open(p).read()
-          if "compileOptions" not in s:
-              s = s.replace("android {\n", """android {
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
+          mkdir -p app/src/main/java/kz/uchetraboty/app
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name = "UchetRaboty"
+          include(":app")
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'kz.uchetraboty.app'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'kz.uchetraboty.app'
+                  minSdk 23
+                  targetSdk 35
+                  versionCode 2
+                  versionName '2.0'
               }
-              kotlinOptions {
-                  jvmTarget = "17"
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="Учёт работы" android:usesCleartextTraffic="false">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/kz/uchetraboty/app/MainActivity.java <<'EOF'
+          package kz.uchetraboty.app;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.pm.PackageManager;
+          import android.os.Bundle;
+          import android.webkit.PermissionRequest;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          public class MainActivity extends Activity {
+              private WebView webView;
+              private PermissionRequest pendingRequest;
+              private static final int MIC_REQUEST = 41;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  webView = new WebView(this);
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setMediaPlaybackRequiresUserGesture(false);
+                  webView.setWebViewClient(new WebViewClient());
+                  webView.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onPermissionRequest(PermissionRequest request) {
+                          runOnUiThread(() -> {
+                              boolean wantsAudio = false;
+                              for (String resource : request.getResources()) {
+                                  if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) wantsAudio = true;
+                              }
+                              if (!wantsAudio) {
+                                  request.deny();
+                                  return;
+                              }
+                              if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                  request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                              } else {
+                                  pendingRequest = request;
+                                  requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MIC_REQUEST);
+                              }
+                          });
+                      }
+                  });
+                  setContentView(webView);
+                  if (state == null) webView.loadUrl("https://djonforex-cmd.github.io/uchetword/");
+                  else webView.restoreState(state);
               }
-          """, 1)
-              open(p, "w").write(s)
-          PY
 
-      - name: Fix Android permission request
-        run: |
-          python3 - <<'PY'
-          p = "uchet_android/app/src/main/java/kz/uchetraboty/app/MainActivity.kt"
-          s = open(p).read()
-          s = s.replace("import androidx.core.app.ActivityCompat\n", "")
-          s = s.replace("ActivityCompat.requestPermissions(this@MainActivity, arrayOf(Manifest.permission.RECORD_AUDIO), requestAudio)", "requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), requestAudio)")
-          open(p, "w").write(s)
-          PY
+              @Override
+              public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+                  super.onRequestPermissionsResult(requestCode, permissions, results);
+                  if (requestCode == MIC_REQUEST && pendingRequest != null) {
+                      if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                          pendingRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                      } else pendingRequest.deny();
+                      pendingRequest = null;
+                  }
+              }
 
+              @Override
+              protected void onSaveInstanceState(Bundle outState) {
+                  super.onSaveInstanceState(outState);
+                  if (webView != null) webView.saveState(outState);
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (webView != null && webView.canGoBack()) webView.goBack();
+                  else super.onBackPressed();
+              }
+          }
+          EOF
       - name: Build APK
-        run: |
-          gradle -p uchet_android assembleDebug
-
+        run: gradle assembleDebug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: UchetRaboty-APK
-          path: uchet_android/app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
