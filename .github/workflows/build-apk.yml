@@ -1,4 +1,3 @@
-
 name: Build APK
 
 on:
@@ -45,6 +44,16 @@ jobs:
               }
           """, 1)
               open(p, "w").write(s)
+          PY
+
+      - name: Fix Android permission request
+        run: |
+          python3 - <<'PY'
+          p = "uchet_android/app/src/main/java/kz/uchetraboty/app/MainActivity.kt"
+          s = open(p).read()
+          s = s.replace("import androidx.core.app.ActivityCompat\n", "")
+          s = s.replace("ActivityCompat.requestPermissions(this@MainActivity, arrayOf(Manifest.permission.RECORD_AUDIO), requestAudio)", "requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), requestAudio)")
+          open(p, "w").write(s)
           PY
 
       - name: Build APK
